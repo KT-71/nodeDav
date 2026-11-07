@@ -1,0 +1,359 @@
+const path = require('path');
+const fs = require('fs');
+
+// 取得公網 IP
+const axios = require('axios');
+// Logger
+const morgan = require('morgan');
+
+// HTTP / WEBDAV 伺服器
+const express = require('express');
+const serveIndex = require('serve-index');
+const { v2: webdav } = require('webdav-server');
+const multer = require('multer');
+
+// FTP 伺服器
+const FtpSrv = require('ftp-srv');
+
+// 全域變數
+let httpServer = null;
+let ftpServer = null;
+let davServer = null; // 提到全域以便關閉
+
+let wanHost = '127.0.0.1';
+const webdavPort = process.env.WEBDAVPORT || 26991;
+const ftpPort = process.env.FTPPORT || 26992;
+
+let physicalFolder = path.resolve('./webdav');
+let serverUsers = [];
+const randPassword = require('crypto').randomBytes(8).toString('hex');
+
+
+// Logger
+morgan.token('colored-status', (req, res) => {
+    const status = res.statusCode;
+    let color = '\x1b[0m'; // 預設重置 (Reset)
+
+    if (status >= 500) color = '\x1b[31m';      // 紅色 (Red)
+    else if (status >= 400) color = '\x1b[33m'; // 黃色 (Yellow)
+    else if (status >= 300) color = '\x1b[36m'; // 青色 (Cyan)
+    else if (status >= 200) color = '\x1b[32m'; // 綠色 (Green)
+
+    return `${color}${status}\x1b[0m`; // 格式：顏色碼 + 狀態碼 + 重置碼
+});
+morgan.token('colored-http-ver', (req, res) => {
+    const httpVersion = req.httpVersion ? `HTTP/${req.httpVersion}` : 'FTP     ';
+    return `\x1b[33m${httpVersion}\x1b[0m`;
+});
+morgan.token('colored-method', (req, res) => {
+    const { method } = req;
+    let color = '\x1b[0m'; // 預設重置 (Reset)
+
+    if (['DELETE', 'DELE', 'RMD'].includes(method)) color = '\x1b[31m';      // 紅色 (Red)
+    else if (['PUT', 'POST', 'STOR', 'STOU', 'RNTO'].includes(method)) color = '\x1b[33m'; // 黃色 (Yellow)
+    else if (['MKCOL', 'MKD'].includes(method)) color = '\x1b[33m'; // 黃色 (Yellow)
+    else if (['HEAD', 'LOGIN', 'ABOR'].includes(method)) color = '\x1b[33m'; // 黃色 (Yellow)
+    else if (['GET', 'RETR'].includes(method)) color = '\x1b[32m'; // 綠色 (Green)
+
+    else if (['PROPFIND', 'LIST'].includes(method)) color = '\x1b[36m'; // 青色 (Cyan)
+
+    return `${color}${method.padEnd(8, ' ')}\x1b[0m`; // 格式：顏色碼 + 狀態碼 + 重置碼
+});
+morgan.token('remote-user', (req, res) => {
+    const user = req.remoteUser || req.user?.name ||
+        Buffer.from(req.headers.authorization?.replace('Basic ', '') || '', 'base64').toString().replace(/:\S+/, '');
+    return (user || 'Anonymous').padEnd(10, ' ');
+});
+
+// const format = ':remote-addr - :remote-user [:date[clf]] ":method :url HTTP/:http-version" :colored-status :res[content-length] ":referrer" ":user-agent"';
+const format = ':remote-addr - :remote-user [:date[iso]] :colored-status :colored-http-ver :colored-method ":url"';
+const morganMiddleware = morgan(format);
+
+let pfpIndex = 0;
+const readConfig = () => {
+    console.log(``);
+    try {
+        const configPath = require.resolve('./config.js');
+        delete require.cache[configPath];
+
+        const config = require('./config.js');
+        const i = pfpIndex % config.physicalFilePaths.length;
+        physicalFolder = path.resolve(config.physicalFilePaths[i]);
+        console.log(`[Config] 檔案路徑已設定為: ${physicalFolder}`);
+
+        serverUsers = config.serverUsers || [];
+        serverUsers.push({ username: '41470', password: randPassword });
+        console.log(`[Config] 讀取使用者清單[${serverUsers.length}], 隨機使用者: 41470:${randPassword}`);
+    } catch (e) {
+        console.error("[Config] 讀取設定檔失敗:", e.message);
+    }
+}
+
+
+// HTTP / WEBDAV 伺服器
+const storage = multer.diskStorage({
+    destination: (req, file, cb) => {
+        // 從前端 Query 參數或 Header 獲取目前瀏覽的相對路徑 (例如: /documents/work)
+        const relativePath = req.query.path || '/';
+        const targetDir = path.join(physicalFolder, relativePath);
+
+        // 確保目錄存在
+        if (!fs.existsSync(targetDir)) {
+            fs.mkdirSync(targetDir, { recursive: true });
+        }
+        cb(null, targetDir);
+    },
+    filename: (req, file, cb) => {
+        // 1. 解析原始檔名
+        const originalName = Buffer.from(file.originalname, 'latin1').toString('utf8');
+
+        // 2. 取得目標目錄路徑
+        const relativePath = req.query.path || '/';
+        const targetDir = path.join(physicalFolder, relativePath);
+
+        // 分離檔名與副檔名 (例如: "report", ".pdf")
+        const ext = path.extname(originalName);
+        const baseName = path.basename(originalName, ext);
+
+        let finalName = originalName;
+        let fullPath = path.join(targetDir, finalName);
+        let counter = 1;
+
+        // 使用迴圈檢查，如果檔案存在就加上序號，直到不存在為止
+        while (fs.existsSync(fullPath)) {
+            finalName = `${baseName} (${counter})${ext}`;
+            fullPath = path.join(targetDir, finalName);
+            counter++;
+        }
+
+        cb(null, finalName);
+    }
+});
+const upload = multer({ storage: storage });
+
+const initHttpAndWebdav = async () => {
+    const app = express();
+    app.use(morganMiddleware);
+
+    // 1. WebDAV 權限設定
+    const userManager = new webdav.SimpleUserManager();
+    serverUsers.forEach(({ username, password }) => { userManager.addUser(username, password); });
+
+    // 2. 設定 WebDAV 伺服器
+    davServer = new webdav.WebDAVServer({
+        httpAuthentication: new webdav.HTTPBasicAuthentication(userManager, 'Default Realm')
+    });
+    davServer.setFileSystemSync('/', new webdav.PhysicalFileSystem(physicalFolder));
+
+    // 3. 建立一個通用的驗證中間件
+    const authMiddleware = (req, res, next) => {
+        // 確保拿的是底層真實的連線 IP，完全無視任何前端偽造的 Headers
+        let clientIp = req.connection.remoteAddress || req.socket.remoteAddress || req.ip;
+        clientIp = clientIp.replace(/^::ffff:/, '');    // 移除 IPv6 映射前綴 ::ffff:
+        // 區域網路判斷
+        const isLocal = 
+            clientIp === '127.0.0.1' || clientIp === '::1' || 
+            clientIp.startsWith('192.168.') || clientIp.startsWith('10.') || 
+            /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(clientIp);
+        
+        if (isLocal) {
+            next();
+            return;
+        }
+
+        // 從 Header 抓取帳密
+        const authHeader = req.headers.authorization;
+        if (!authHeader) {
+            res.setHeader('WWW-Authenticate', 'Basic realm="Default Realm"');
+            return res.status(401).send('Authentication required');
+        }
+
+        const auth = Buffer.from(authHeader.split(' ')[1], 'base64').toString().split(':');
+        const [username, password] = (!auth[0] && !auth[1]) ? ['anonymous', '@anonymous'] : auth;
+
+        // 檢查 userManager 內是否有此帳密
+        userManager.getUserByNamePassword(username, password, (err, user) => {
+            if (err || !user) {
+                res.setHeader('WWW-Authenticate', 'Basic realm="Default Realm"');
+                return res.status(401).send('Invalid username or password');
+            }
+            // 驗證成功，繼續後續邏輯
+            next();
+            return;
+        });
+    };
+    // 所有的請求（不管是 WebDAV 還是瀏覽器 GET）都要先過這關
+    app.use(authMiddleware);
+
+    // 4. 上傳檔案用的 API
+    app.post('/upload', upload.array('files[]'), (req, res) => {
+        if (!req.files || req.files.length === 0) {
+            return res.status(400).send('沒有選擇檔案');
+        }
+
+        // 您可以在這裡透過 req.files 陣列處理每個檔案的資訊
+        console.log(`成功接收到 ${req.files.length} 個檔案`);
+
+        res.status(200).send('檔案上傳成功！');
+    });
+
+    // 5. 建立一個 Express 中間件來串接 WebDAV
+    const webdavMiddleware = webdav.extensions.express('/', davServer);
+
+    // 6. 設定路由邏輯, 給一般的 WebDAV 軟體使用
+    // 如果是 WebDAV 專用方法（如 PROPFIND），交給 webdavServer
+    // 如果是普通 GET 請求且是目錄，交給 serve-index
+    app.use((req, res, next) => {
+        const isWebDAVMethod = [
+            'PROPFIND', 'PROPPATCH', 'MKCOL', 'COPY', 'MOVE', 'LOCK', 'UNLOCK',
+            'PUT', 'DELETE', 'POST'
+        ].includes(req.method);
+        if (isWebDAVMethod) { return webdavMiddleware(req, res, next); }
+        next();
+    });
+
+    // 7. 針對瀏覽器的 GET 請求：顯示目錄索引與檔案下載
+    app.use('/', express.static(physicalFolder, {
+        acceptRanges: true, // 確保啟用 Range 請求
+        fallthrough: true   // 如果不是檔案，交給下一個中間件處理
+    }));
+    app.use('/', serveIndex(physicalFolder, { icons: true, view: 'details', template: 'index.html' }));
+
+    console.log(`[Server]  - WebDAV     : http://${wanHost}:${webdavPort}/`);
+    httpServer = app.listen(webdavPort, '0.0.0.0', () => {
+        console.log('[Server] 混合伺服器已啟動\n');
+    });
+}
+
+
+// FTP 伺服器
+const initFtpSrv = async () => {
+    ftpServer = new FtpSrv({
+        url: `ftp://0.0.0.0:${ftpPort}`,
+        pasv_url: (wanHost) => wanHost, // 使用動態取得的外部 IP
+        pasv_min: 27031,
+        pasv_max: 27037,
+        // tls: require('./tls.js').getTlsCredentials();
+    });
+
+    // 建立一個專為 FTP 用的「偽裝日誌」函數
+    const logFtpAction = (reqData) => {
+        // 建立虛擬的 req 和 res 來騙過 morgan
+        const fakeReq = {
+            connection: { remoteAddress: reqData.ip }, headers: { 'user-agent': 'FTP-Client', 'referer': '-' },
+            method: reqData.method, // 例如: 'RETR', 'STOR', 'USER'
+            url: reqData.url.replace(physicalFolder, '').replace(/\\/g, '/'),       // 檔案路徑
+            remoteUser: reqData.remoteUser
+            // httpVersion: '1.1', httpVersionMajor: 1, httpVersionMinor: 1,
+        };
+
+        const fakeRes = {
+            statusCode: reqData.status || 200,
+            getHeader: (key) => (key === 'content-length' ? reqData.size || 0 : undefined),
+            setHeader: () => { }, end: () => { }
+        };
+
+        // 直接執行 morgan
+        morganMiddleware(fakeReq, fakeRes, () => { });
+    };
+
+    ftpServer.on('login', ({ connection, username, password }, resolve, reject) => {
+        logFtpAction({ ip: connection.ip, remoteUser: username, method: 'LOGIN', url: `user:${username}`, status: 200 });
+        connection.on('RETR', (e, filePath) => { if (e) return; logFtpAction({ ip: connection.ip, remoteUser: username, method: 'RETR', url: filePath, status: 200, size: 0 }); });
+        connection.on('STOR', (e, filePath) => { if (e) return; logFtpAction({ ip: connection.ip, remoteUser: username, method: 'STOR', url: filePath, status: 201 }); });
+
+
+        connection.on('error', (err) => {
+            const errorMsg = `[${new Date().toISOString()}] FTP Error: ${err.message}\n`;
+
+            // 輸出到控制台
+            console.error(errorMsg);
+        });
+
+        const user = serverUsers.find(u => u.username === username && u.password === password);
+        if (user) return resolve({ root: physicalFolder });
+        return reject(new Error('帳號密碼錯誤'));
+    });
+
+    console.log(`[Server]  - FTP Server :  ftp://${wanHost}:${ftpPort}/`);
+    await ftpServer.listen();
+}
+
+
+const startServers = async () => {
+    // 取得公網 IP
+    wanHost = await axios.get(`https://api.ipify.org`).then(r => r.data).catch(() => '127.0.0.1');
+    readConfig();
+    await initHttpAndWebdav();
+    await initFtpSrv();
+}
+
+const stopAllServers = async () => {
+    console.log('正在停止所有伺服器...');
+    if (httpServer) {
+        httpServer.close();
+        // webdav-server 沒有明確的 close，通常隨 http server 關閉，但建議清空實例
+        davServer = null;
+    }
+    if (ftpServer) { await ftpServer.close(); }
+
+}
+
+// 監控檔案更動 (加入防抖)
+let watchTimer = null;
+const watchAndReload = () => {
+    fs.watch('./config.js', (eventType) => {
+        if (eventType === 'change') {
+            clearTimeout(watchTimer);
+            watchTimer = setTimeout(async () => {
+                console.clear();
+                console.log('偵測到設定變更，重新啟動中...');
+                await stopAllServers();
+                await startServers();
+            }, 500); // 500ms 緩衝
+        }
+    });
+}
+
+(async () => {
+    await startServers();
+    watchAndReload();
+})();
+
+
+// 準備監聽按鍵
+require('readline').emitKeypressEvents(process.stdin);
+if (process.stdin.isTTY) { process.stdin.setRawMode(true); }
+
+// 監聽按鍵事件
+process.stdin.on('keypress', (str, key) => {
+    // 處理 Ctrl+C 結束
+    if (key.ctrl && key.name === 'c') { process.exit(); }
+
+    // 按下 R 時重新啟動伺服器
+    if (key.name === 'r') {
+        console.clear();
+        console.log('重新啟動中...');
+        stopAllServers().then(startServers);
+    }
+
+    // 按下 Tab 時執行指定程式碼
+    if (key.name === 'tab') { require('child_process').execSync('config.js'); }
+
+    // 按下時執行指定程式碼
+    if (key.name === 'p') {
+        console.log('複製隨機密碼到剪貼簿...');
+        require('child_process').execSync(`echo ${randPassword} | clip`);
+    }
+
+    if (key.name === 'o') {
+        require('child_process').execSync(`start explorer "${physicalFolder}"`);
+    }
+
+    if (key.name === 'n') {
+        ++pfpIndex;
+        console.clear();
+        console.log('更換物理資料夾路徑, 重新啟動中...');
+        stopAllServers().then(startServers);
+    }
+});

@@ -151,11 +151,11 @@ const initHttpAndWebdav = async () => {
         let clientIp = req.connection.remoteAddress || req.socket.remoteAddress || req.ip;
         clientIp = clientIp.replace(/^::ffff:/, '');    // 移除 IPv6 映射前綴 ::ffff:
         // 區域網路判斷
-        const isLocal = 
-            clientIp === '127.0.0.1' || clientIp === '::1' || 
-            clientIp.startsWith('192.168.') || clientIp.startsWith('10.') || 
+        const isLocal =
+            clientIp === '127.0.0.1' || clientIp === '::1' ||
+            clientIp.startsWith('192.168.') || clientIp.startsWith('10.') ||
             /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(clientIp);
-        
+
         if (isLocal) {
             next();
             return;
@@ -215,7 +215,8 @@ const initHttpAndWebdav = async () => {
     // 7. 針對瀏覽器的 GET 請求：顯示目錄索引與檔案下載
     app.use('/', express.static(physicalFolder, {
         acceptRanges: true, // 確保啟用 Range 請求
-        fallthrough: true   // 如果不是檔案，交給下一個中間件處理
+        fallthrough: true,  // 如果不是檔案，交給下一個中間件處理
+        index: false        // 跳過 index.html
     }));
     app.use('/', serveIndex(physicalFolder, { icons: true, view: 'details', template: 'index.html' }));
 

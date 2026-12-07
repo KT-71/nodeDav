@@ -116,7 +116,10 @@ const storage = multer.diskStorage({
     destination: (req, file, cb) => {
         // 從前端 Query 參數或 Header 獲取目前瀏覽的相對路徑 (例如: /documents/work)
         const relativePath = req.query.path || '/';
-        const targetDir = path.join(physicalFolder, relativePath);
+        const targetDir = path.resolve(physicalFolder, relativePath.replace(/^\/+/, ''));
+        if (!targetDir.startsWith(physicalFolder)) {
+            return cb(new Error('非法的路徑存取'));
+        }
 
         // 確保目錄存在
         if (!fs.existsSync(targetDir)) {

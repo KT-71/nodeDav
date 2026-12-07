@@ -47,26 +47,45 @@ morgan.token('colored-http-ver', (req, res) => {
 });
 morgan.token('colored-method', (req, res) => {
     const { method } = req;
-    let color = '\x1b[0m'; // 預設重置 (Reset)
+    let color = '\x1b[0m'; // 預設重置
 
-    if (['DELETE', 'DELE', 'RMD'].includes(method)) color = '\x1b[31m';      // 紅色 (Red)
-    else if (['PUT', 'POST', 'STOR', 'STOU', 'RNTO'].includes(method)) color = '\x1b[33m'; // 黃色 (Yellow)
-    else if (['MKCOL', 'MKD'].includes(method)) color = '\x1b[33m'; // 黃色 (Yellow)
-    else if (['HEAD', 'LOGIN', 'ABOR'].includes(method)) color = '\x1b[33m'; // 黃色 (Yellow)
-    else if (['GET', 'RETR'].includes(method)) color = '\x1b[32m'; // 綠色 (Green)
+    if (['DELETE', 'DELE', 'RMD'].includes(method)) { color = '\x1b[31m'; } // 紅色：刪除類
+    else if (['PUT', 'POST', 'STOR', 'STOU', 'RNTO', 'MKCOL', 'MKD', 'MOVE', 'COPY'].includes(method)) { color = '\x1b[33m'; } // 黃色：寫入 / 修改 / 移動類
+    else if (['GET', 'RETR'].includes(method)) { color = '\x1b[32m'; } // 綠色：下載 / 讀取類
+    else if (['PROPFIND', 'PROPPATCH', 'LIST', 'OPTIONS', 'HEAD'].includes(method)) { color = '\x1b[36m'; } // 青色：查詢 / 探測 / 屬性類
+    else if (['LOGIN', 'ABOR', 'LOCK', 'UNLOCK'].includes(method)) { color = '\x1b[35m'; } // 洋紅色：狀態 / 驗證 / 鎖定類
 
-    else if (['PROPFIND', 'LIST'].includes(method)) color = '\x1b[36m'; // 青色 (Cyan)
+    // 改為 10 格對齊，容納最長的 PROPPATCH (9字元)
+    return `${color}${method.padEnd(10, ' ')}\x1b[0m`;
+});
+morgan.token('padded-ip', (req, res) => {
+    // 1. 取得 IP 並移除 IPv6 映射前綴 ::ffff:
+    let ip = req.remoteAddress || req.socket?.remoteAddress || req.ip || '-';
+    ip = ip.replace(/^::ffff:/, '');
 
-    return `${color}${method.padEnd(8, ' ')}\x1b[0m`; // 格式：顏色碼 + 狀態碼 + 重置碼
+    return ip.padStart(15, ' ');
 });
 morgan.token('remote-user', (req, res) => {
-    const user = req.remoteUser || req.user?.name ||
-        Buffer.from(req.headers.authorization?.replace('Basic ', '') || '', 'base64').toString().replace(/:\S+/, '');
+    const user = req.remoteUser || req.user?.name;
+
+    // 若沒有經過 authMiddleware（例如區網免密碼），嘗試安全解析 Header
+    if (!user && req.headers.authorization?.startsWith('Basic ')) {
+        try {
+            const decoded = Buffer.from(req.headers.authorization.slice(6).trim(), 'base64').toString('utf8');
+            const colonIndex = decoded.indexOf(':');
+            if (colonIndex !== -1) {
+                user = decoded.slice(0, colonIndex);
+            }
+        } catch (e) {
+            // 忽略解析錯誤，維持 Anonymous
+        }
+    }
+
     return (user || 'Anonymous').padEnd(10, ' ');
 });
 
 // const format = ':remote-addr - :remote-user [:date[clf]] ":method :url HTTP/:http-version" :colored-status :res[content-length] ":referrer" ":user-agent"';
-const format = ':remote-addr - :remote-user [:date[iso]] :colored-status :colored-http-ver :colored-method ":url"';
+const format = ':padded-ip - :remote-user [:date[iso]] :colored-status :colored-http-ver :colored-method ":url"';
 const morganMiddleware = morgan(format);
 
 let pfpIndex = 0;

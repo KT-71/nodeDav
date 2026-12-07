@@ -2,7 +2,7 @@ const path = require('path');
 const fs = require('fs');
 
 // 取得公網 IP
-const axios = require('axios');
+const https = require('https');
 // Logger
 const morgan = require('morgan');
 
@@ -280,10 +280,26 @@ const initFtpSrv = async () => {
     await ftpServer.listen();
 }
 
+const getPublicIp = () => {
+    return new Promise((resolve) => {
+        const req = https.get('https://api.ipify.org', { timeout: 3000 }, (res) => {
+            if (res.statusCode !== 200) {
+                res.resume(); // 釋放記憶體
+                return resolve('127.0.0.1');
+            }
+            let data = '';
+            res.on('data', (chunk) => { data += chunk; });
+            res.on('end', () => resolve(data.trim() || '127.0.0.1'));
+        });
+
+        req.on('timeout', () => { req.destroy(); resolve('127.0.0.1'); });
+        req.on('error', () => resolve('127.0.0.1'));
+    });
+};
 
 const startServers = async () => {
     // 取得公網 IP
-    wanHost = await axios.get(`https://api.ipify.org`).then(r => r.data).catch(() => '127.0.0.1');
+    wanHost = await getPublicIp();
     readConfig();
     await initHttpAndWebdav();
     await initFtpSrv();

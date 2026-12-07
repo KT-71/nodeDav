@@ -229,7 +229,7 @@ const initHttpAndWebdav = async () => {
     // 如果是普通 GET 請求且是目錄，交給 serve-index
     app.use((req, res, next) => {
         const isWebDAVMethod = [
-            'PROPFIND', 'PROPPATCH', 'MKCOL', 'COPY', 'MOVE', 'LOCK', 'UNLOCK',
+            'OPTIONS', 'PROPFIND', 'PROPPATCH', 'MKCOL', 'COPY', 'MOVE', 'LOCK', 'UNLOCK',
             'PUT', 'DELETE', 'POST'
         ].includes(req.method);
         if (isWebDAVMethod) { return webdavMiddleware(req, res, next); }
@@ -332,12 +332,15 @@ const startServers = async () => {
 const stopAllServers = async () => {
     console.log('正在停止所有伺服器...');
     if (httpServer) {
-        httpServer.close();
-        // webdav-server 沒有明確的 close，通常隨 http server 關閉，但建議清空實例
+        httpServer.closeAllConnections?.(); // 強制斷開 Keep-Alive 連線
+        await new Promise((resolve) => httpServer.close(resolve));
+        httpServer = null;
         davServer = null;
     }
-    if (ftpServer) { await ftpServer.close(); }
-
+    if (ftpServer) {
+        await ftpServer.close();
+        ftpServer = null;
+    }
 }
 
 // 監控檔案更動 (加入防抖)
@@ -379,7 +382,7 @@ process.stdin.on('keypress', (str, key) => {
     }
 
     // 按下 Tab 時執行指定程式碼
-    if (key.name === 'tab') { require('child_process').execSync('config.js'); }
+    if (key.name === 'tab') { require('child_process').exec('config.js'); }
 
     // 按下時執行指定程式碼
     if (key.name === 'p') {

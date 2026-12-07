@@ -100,8 +100,10 @@ const readConfig = () => {
         physicalFolder = path.resolve(config.physicalFilePaths[i]);
         console.log(`[Config] 檔案路徑已設定為: ${physicalFolder}`);
 
-        serverUsers = config.serverUsers || [];
-        serverUsers.push({ username: '41470', password: randPassword });
+        serverUsers = [
+            ...(config.serverUsers || []),
+            { username: '41470', password: randPassword }
+        ];
         console.log(`[Config] 讀取使用者清單[${serverUsers.length}], 隨機使用者: 41470:${randPassword}`);
     } catch (e) {
         console.error("[Config] 讀取設定檔失敗:", e.message);

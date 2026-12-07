@@ -171,39 +171,59 @@ const initHttpAndWebdav = async () => {
 
     // 3. 建立一個通用的驗證中間件
     const authMiddleware = (req, res, next) => {
-        // 確保拿的是底層真實的連線 IP，完全無視任何前端偽造的 Headers
-        let clientIp = req.connection.remoteAddress || req.socket.remoteAddress || req.ip;
-        clientIp = clientIp.replace(/^::ffff:/, '');    // 移除 IPv6 映射前綴 ::ffff:
-        // 區域網路判斷
+        // 1. 取得真實連線 IP 並判斷是否為區域網路
+        let clientIp = req.connection?.remoteAddress || req.socket?.remoteAddress || req.ip || '';
+        clientIp = clientIp.replace(/^::ffff:/, '');
+
         const isLocal =
             clientIp === '127.0.0.1' || clientIp === '::1' ||
             clientIp.startsWith('192.168.') || clientIp.startsWith('10.') ||
             /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(clientIp);
 
         if (isLocal) {
-            next();
-            return;
+            return next();
         }
 
-        // 從 Header 抓取帳密
+        // 2. 檢查 Header 是否存在且為 Basic 驗證格式
         const authHeader = req.headers.authorization;
-        if (!authHeader) {
+        if (!authHeader || !authHeader.startsWith('Basic ')) {
             res.setHeader('WWW-Authenticate', 'Basic realm="Default Realm"');
             return res.status(401).send('Authentication required');
         }
 
-        const auth = Buffer.from(authHeader.split(' ')[1], 'base64').toString().split(':');
-        const [username, password] = (!auth[0] && !auth[1]) ? ['anonymous', '@anonymous'] : auth;
+        // 3. 安全解碼 Base64（避免異常字串導致崩潰）
+        let decoded = '';
+        try {
+            const base64Credentials = authHeader.slice(6).trim(); // 去掉 'Basic '
+            decoded = Buffer.from(base64Credentials, 'base64').toString('utf8');
+        } catch (err) {
+            res.setHeader('WWW-Authenticate', 'Basic realm="Default Realm"');
+            return res.status(401).send('Invalid authorization header');
+        }
 
-        // 檢查 userManager 內是否有此帳密
+        // 4. 使用 indexOf(':') 切割帳號與密碼，確保密碼中的 ':' 不會被截斷
+        const colonIndex = decoded.indexOf(':');
+        if (colonIndex === -1) {
+            res.setHeader('WWW-Authenticate', 'Basic realm="Default Realm"');
+            return res.status(401).send('Invalid authorization format');
+        }
+
+        let username = decoded.slice(0, colonIndex);
+        let password = decoded.slice(colonIndex + 1);
+
+        if (!username && !password) {
+            username = 'anonymous';
+            password = '@anonymous';
+        }
+
+        // 5. 驗證帳密
         userManager.getUserByNamePassword(username, password, (err, user) => {
             if (err || !user) {
                 res.setHeader('WWW-Authenticate', 'Basic realm="Default Realm"');
                 return res.status(401).send('Invalid username or password');
             }
-            // 驗證成功，繼續後續邏輯
-            next();
-            return;
+            req.remoteUser = username; // 順便寫入 req，讓 morgan 可以直接讀取
+            return next();
         });
     };
     // 所有的請求（不管是 WebDAV 還是瀏覽器 GET）都要先過這關

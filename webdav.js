@@ -317,10 +317,10 @@ const initFtpSrv = async () => {
         // 3. 補齊常見 FTP 操作事件（與 morgan 顏色設定對應）
         connection.on('RETR', (e, filePath) => { if (!e) logFtpAction({ ip: connection.ip, remoteUser: username, method: 'RETR', url: filePath, status: 200 }); });
         connection.on('STOR', (e, filePath) => { if (!e) logFtpAction({ ip: connection.ip, remoteUser: username, method: 'STOR', url: filePath, status: 201 }); });
-        connection.on('DELE', (e, filePath) => { if (!e) logFtpAction({ ip: connection.ip, remoteUser: username, method: 'DELE', url: filePath, status: 200 }); });
-        connection.on('RMD', (e, filePath) => { if (!e) logFtpAction({ ip: connection.ip, remoteUser: username, method: 'RMD', url: filePath, status: 200 }); });
-        connection.on('MKD', (e, filePath) => { if (!e) logFtpAction({ ip: connection.ip, remoteUser: username, method: 'MKD', url: filePath, status: 201 }); });
         connection.on('RNTO', (e, filePath) => { if (!e) logFtpAction({ ip: connection.ip, remoteUser: username, method: 'RNTO', url: filePath, status: 200 }); });
+        // connection.on('DELE', (e, filePath) => { if (!e) logFtpAction({ ip: connection.ip, remoteUser: username, method: 'DELE', url: filePath, status: 200 }); });
+        // connection.on('RMD', (e, filePath) => { if (!e) logFtpAction({ ip: connection.ip, remoteUser: username, method: 'RMD', url: filePath, status: 200 }); });
+        // connection.on('MKD', (e, filePath) => { if (!e) logFtpAction({ ip: connection.ip, remoteUser: username, method: 'MKD', url: filePath, status: 201 }); });
 
         connection.on('error', (err) => {
             console.error(`[${new Date().toISOString()}] FTP Error: ${err.message}`);

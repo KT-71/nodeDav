@@ -303,21 +303,30 @@ const initFtpSrv = async () => {
     };
 
     ftpServer.on('login', ({ connection, username, password }, resolve, reject) => {
-        logFtpAction({ ip: connection.ip, remoteUser: username, method: 'LOGIN', url: `user:${username}`, status: 200 });
-        connection.on('RETR', (e, filePath) => { if (e) return; logFtpAction({ ip: connection.ip, remoteUser: username, method: 'RETR', url: filePath, status: 200, size: 0 }); });
-        connection.on('STOR', (e, filePath) => { if (e) return; logFtpAction({ ip: connection.ip, remoteUser: username, method: 'STOR', url: filePath, status: 201 }); });
+        const user = serverUsers.find(u => u.username === username && u.password === password);
 
+        // 1. 先驗證帳密，失敗直接記錄 401 並拒絕
+        if (!user) {
+            logFtpAction({ ip: connection.ip, remoteUser: username, method: 'LOGIN', url: `user:${username}`, status: 401 });
+            return reject(new Error('帳號密碼錯誤'));
+        }
+
+        // 2. 驗證成功才記錄 200
+        logFtpAction({ ip: connection.ip, remoteUser: username, method: 'LOGIN', url: `user:${username}`, status: 200 });
+
+        // 3. 補齊常見 FTP 操作事件（與 morgan 顏色設定對應）
+        connection.on('RETR', (e, filePath) => { if (!e) logFtpAction({ ip: connection.ip, remoteUser: username, method: 'RETR', url: filePath, status: 200 }); });
+        connection.on('STOR', (e, filePath) => { if (!e) logFtpAction({ ip: connection.ip, remoteUser: username, method: 'STOR', url: filePath, status: 201 }); });
+        connection.on('DELE', (e, filePath) => { if (!e) logFtpAction({ ip: connection.ip, remoteUser: username, method: 'DELE', url: filePath, status: 200 }); });
+        connection.on('RMD', (e, filePath) => { if (!e) logFtpAction({ ip: connection.ip, remoteUser: username, method: 'RMD', url: filePath, status: 200 }); });
+        connection.on('MKD', (e, filePath) => { if (!e) logFtpAction({ ip: connection.ip, remoteUser: username, method: 'MKD', url: filePath, status: 201 }); });
+        connection.on('RNTO', (e, filePath) => { if (!e) logFtpAction({ ip: connection.ip, remoteUser: username, method: 'RNTO', url: filePath, status: 200 }); });
 
         connection.on('error', (err) => {
-            const errorMsg = `[${new Date().toISOString()}] FTP Error: ${err.message}\n`;
-
-            // 輸出到控制台
-            console.error(errorMsg);
+            console.error(`[${new Date().toISOString()}] FTP Error: ${err.message}`);
         });
 
-        const user = serverUsers.find(u => u.username === username && u.password === password);
-        if (user) return resolve({ root: physicalFolder });
-        return reject(new Error('帳號密碼錯誤'));
+        return resolve({ root: physicalFolder });
     });
 
     console.log(`[Server]  - FTP Server :  ftp://${wanHost}:${ftpPort}/`);

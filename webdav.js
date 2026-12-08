@@ -87,8 +87,28 @@ morgan.token('remote-user', (req, res) => {
 });
 
 // const format = ':remote-addr - :remote-user [:date[clf]] ":method :url HTTP/:http-version" :colored-status :res[content-length] ":referrer" ":user-agent"';
-const format = ':padded-ip - :remote-user [:date[iso]] :colored-status :colored-http-ver :colored-method ":url"';
-const morganMiddleware = morgan(format);
+// const format = ':padded-ip - :remote-user [:date[iso]] :colored-status :colored-http-ver :colored-method ":url"';
+// const morganMiddleware = morgan(format);
+const morganMiddleware = morgan((tokens, req, res) => {
+    return [
+        tokens['padded-ip'](req, res),
+        '-',
+        tokens['remote-user'](req, res),
+        `[${tokens.date(req, res, 'iso')}]`,
+        tokens['colored-status'](req, res),
+        tokens['colored-http-ver'](req, res),
+        tokens['colored-method'](req, res),
+        `"${tokens.url(req, res)}"`
+    ].join(' ');
+}, {
+    stream: {
+        write: (message) => {
+            // 強制把任何被二次轉義的 \u001b 還原成真正的 ESC 控制字元
+            const cleanMsg = message.replace(/\\u001b/gi, '\x1b');
+            process.stdout.write(cleanMsg);
+        }
+    }
+});
 
 let pfpIndex = 0;
 const readConfig = () => {

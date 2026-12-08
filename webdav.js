@@ -11,6 +11,8 @@ const express = require('express');
 const serveIndex = require('serve-index');
 const { v2: webdav } = require('webdav-server');
 const multer = require('multer');
+const { ZipArchive } = require('archiver');
+
 
 // FTP 伺服器
 const FtpSrv = require('ftp-srv');
@@ -66,7 +68,7 @@ morgan.token('padded-ip', (req, res) => {
     return ip.padStart(15, ' ');
 });
 morgan.token('remote-user', (req, res) => {
-    const user = req.remoteUser || req.user?.name;
+    let user = req.remoteUser || req.user?.name;
 
     // 若沒有經過 authMiddleware（例如區網免密碼），嘗試安全解析 Header
     if (!user && req.headers.authorization?.startsWith('Basic ')) {
@@ -239,6 +241,59 @@ const initHttpAndWebdav = async () => {
         console.log(`成功接收到 ${req.files.length} 個檔案`);
 
         res.status(200).send('檔案上傳成功！');
+    });
+
+    // 4.5 打包下載當前資料夾 ZIP 的中間件 (僅攔截 GET 且帶有 ?download=zip)
+    app.use((req, res, next) => {
+        if (req.method !== 'GET' || req.query.download !== 'zip') {
+            return next();
+        }
+
+        // 解析請求路徑
+        let decodedPath = '/';
+        try {
+            decodedPath = decodeURIComponent(req.path);
+        } catch (e) {
+            return res.status(400).send('無效的路徑編碼');
+        }
+
+        // 修正：同時移除開頭的 / 與 \，避免在 Windows 下被 path.resolve 當成磁碟根目錄 (C:\)
+        const relativeSubPath = path.normalize(decodedPath).replace(/^[\/\\]+/, '');
+        const targetDir = path.resolve(physicalFolder, relativeSubPath);
+
+        // 安全檢查：使用 path.relative 確保 targetDir 仍在 physicalFolder 內（含等於 physicalFolder 本身）
+        const relativeCheck = path.relative(physicalFolder, targetDir);
+        if (relativeCheck.startsWith('..') || path.isAbsolute(relativeCheck)) {
+            return res.status(403).send('非法的路徑存取');
+        }
+
+        if (!fs.existsSync(targetDir) || !fs.statSync(targetDir).isDirectory()) {
+            return res.status(404).send('找不到指定的資料夾');
+        }
+
+        // 設定下載檔名（若在根目錄則使用 physicalFolder 的資料夾名稱）
+        const folderName = path.basename(targetDir) || 'archive';
+        res.attachment(`${folderName}.zip`);
+
+        // 建立 ZIP 串流 (level: 1 速度最快、CPU 負擔最低，適合區網大檔傳輸；可依需求調為 5)
+        const archive = new ZipArchive({ zlib: { level: 5 } });
+
+        archive.on('error', (err) => {
+            console.error('[ZIP 打包錯誤]:', err.message);
+            if (!res.headersSent) {
+                res.status(500).send('壓縮檔案時發生錯誤');
+            }
+        });
+
+        req.on('close', () => {
+            if (!res.writableEnded) {
+                archive.abort();
+            }
+        });
+
+        archive.pipe(res);
+        archive.directory(targetDir, false);
+        archive.finalize();
     });
 
     // 5. 建立一個 Express 中間件來串接 WebDAV

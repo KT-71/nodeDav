@@ -5,6 +5,11 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>listing directory {directory}</title>
+    <style>
+        #files .icon-application-zip .name {
+            background-image: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAABGdBTUEAAK/INwWK6QAAABl0RVh0U29mdHdhcmUAQWRvYmUgSW1hZ2VSZWFkeXHJZTwAAAG9SURBVDjLpZO9apRREIafDVuIhMjGhPwJukashNjoNdgIqQQbG8U7ECy0i4UXIMQLEKxtrCwsRMRKbBSCoBhQwRjwZ3e/M/O+FufbTYRYZWA45wznnXk4Z6Zjm8PYFIe0LsDDG/1pm03jy5gpAzbIxga3q2wMv2Q/uPXo8wZAZ/P6qVmbrd7iyd7cUh86HWhFMvvcpKBE4fv2B358+7Rx+/H23a7Nq+PL/d7c8ipf3r+kjH6jhDSkTAjCRoISZmbhNDMLq4S4c+/K8rmu8fzahYu8fvaEwc+dKm5FIZMJIVMSIsXu1ltmhw1nzq6x8/XjeteG+ZVF1q/dRKMhVqBInElG4igoApXxPlEJpo4t8eaF6drgEIPdd6j5g0KoqCYpSRShkq0LlZps+ugJZOjWxxEuSQ6zVohETZIh1LTiNqYQGTVmtwQqiUZBjgKVICfVsj0Ll7GwpYvcI1AkOSyUYTkQN4twCjWB0jgryYTAjYhRkIPyH1zVilETOV19QlCSHAQ5bA7GTaEUDuFxZ9EmsCGLOLJyvv5AGmvvstVWlGt/7zNjOvevrjy1uST90+8Hz4HBVYkrwfPOYcf5L9lR/9+EMK8xAAAAAElFTkSuQmCC);
+        }
+    </style>
     <script>
         document.head.insertAdjacentHTML('beforeend', `<style>{style}</style>`);
 
@@ -113,6 +118,21 @@
         $(window).on('content loaded', function () {
             $('search').on('keyup', search);
         });
+
+        document.addEventListener('DOMContentLoaded', () => {
+            const header = document.querySelector('#files .header');
+            if (!header) return;
+
+            // 取得當前資料夾名稱作為提示與檔名參考
+            const pathParts = decodeURIComponent(window.location.pathname).replace(/\/+$/, '').split('/');
+            const folderName = pathParts[pathParts.length - 1] || 'root';
+
+            const dotLi = document.createElement('li');
+            dotLi.innerHTML = `<a href="?download=zip" class="icon icon-zip icon-application-zip" title="打包下載 ${folderName}.zip"><span class="name">.</span></a>`;
+
+            // 插入到 #files .header 的下一個元素位置
+            header.insertAdjacentElement('afterend', dotLi);
+        }); 
     </script>
 </head>
 

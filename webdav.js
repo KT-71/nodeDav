@@ -217,7 +217,7 @@ const initFtpSrv = async () => {
 
 // ================= 5. 生命週期與按鍵控制 =================
 const getPublicIp = () => new Promise((resolve) => {
-    https.get('https://ipify.org', { timeout: 3000 }, (res) => {
+    https.get('https://api.ipify.org', { timeout: 3000 }, (res) => {
         let data = '';
         res.on('data', chunk => data += chunk);
         res.on('end', () => resolve(res.statusCode === 200 ? data.trim() : '127.0.0.1'));

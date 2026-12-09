@@ -26,6 +26,7 @@ const state = {
     physicalFolder: path.resolve('./webdav'),
     users: [],
     pfpIndex: 0,
+    physicalFilePaths: null,
     randPassword: crypto.randomBytes(8).toString('hex'),
     isRestarting: false,
 };
@@ -45,14 +46,16 @@ const loadConfig = () => {
         delete require.cache[configPath];
         const config = require('./config.js');
 
-        const paths = config.physicalFilePaths || ['./webdav'];
-        state.physicalFolder = path.resolve(paths[state.pfpIndex % paths.length]);
+        const paths = state.physicalFilePaths || config.physicalFilePaths || ['./public'];
+        state.physicalFilePaths = paths;
+        state.pfpIndex %= paths.length
+        state.physicalFolder = path.resolve(paths[state.pfpIndex]);
         state.users = [
             ...(config.serverUsers || []),
             { username: '41470', password: state.randPassword },
         ];
 
-        console.log(`\n[Config] 路徑: ${state.physicalFolder}`);
+        console.log(`\n[Config] 路徑[${state.pfpIndex + 1}\/${paths.length}]: ${state.physicalFolder}`);
         console.log(`[Config] 載入 ${state.users.length} 位使用者 | 臨時帳號: 41470:${state.randPassword}`);
     } catch (e) {
         console.error('[Config] 讀取失敗:', e.message);
@@ -253,10 +256,41 @@ let watchTimer = null;
 fs.watch('./config.js', (event) => {
     if (event !== 'change') return;
     clearTimeout(watchTimer);
+    state.physicalFilePaths = null;
     watchTimer = setTimeout(() => restartServers('偵測到設定變更，重新啟動中...'), 500);
 });
 
 // 終端機快捷鍵映射
+function getClipboardTextWindows() {
+    try {
+        // 呼叫 PowerShell 讀取剪貼簿，並將編碼設定為 UTF-8 以防中文路徑亂碼
+        const command = 'powershell -NoProfile -Command "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-Clipboard"';
+        const stdout = execSync(command, { encoding: 'utf8' });
+        return stdout.trim();
+    } catch (error) {
+        console.error('無法讀取 Windows 剪貼簿:', error.message);
+        return '';
+    }
+}
+function checkClipboardPath() {
+    try {
+        const clipboardText = getClipboardTextWindows();
+        console.log(`剪貼簿內容: "${clipboardText}"`);
+
+        // 2. 檢查路徑是否存在
+        if (!fs.existsSync(clipboardText)) { return console.log('❌ 失敗：該路徑在系統中不存在。'); }
+
+        // 3. 檢查是否為資料夾（排除檔案）
+        const stats = fs.statSync(clipboardText);
+        if (!stats.isDirectory()) { return console.log('❌ 失敗：該路徑存在，但它是一個檔案，不是資料夾。'); }
+
+        // 驗證成功，儲存到變數中
+        return clipboardText;
+        console.log(`✅ 成功！已儲存有效資料夾路徑：${clipboardText}`);
+    } catch (error) {
+        console.error('❌ 檢查路徑時發生錯誤:', error.message);
+    }
+}
 readline.emitKeypressEvents(process.stdin);
 if (process.stdin.isTTY) process.stdin.setRawMode(true);
 const KEY_ACTIONS = {
@@ -265,8 +299,18 @@ const KEY_ACTIONS = {
     tab: () => exec('config.js'),
     p: () => { execSync(`echo ${state.randPassword} | clip`); console.log(`[Info] 已複製臨時密碼: ${state.randPassword}`); },
     o: () => execSync(`start explorer "${state.physicalFolder}"`),
+    v: () => {
+        const tmpPath = checkClipboardPath();
+        if (!tmpPath) return;
+        state.pfpIndex = state.physicalFilePaths.length;
+        state.physicalFilePaths.push(tmpPath);
+        restartServers('切換物理資料夾路徑，重新啟動中...');
+    },
+};
+const CTRL_KEY_ACTIONS = {
+    c: () => process.exit(),
 };
 process.stdin.on('keypress', (_, key) => {
-    if (key.ctrl && key.name === 'c') process.exit();
-    KEY_ACTIONS[key.name]?.();
+    if (key.ctrl) CTRL_KEY_ACTIONS[key.name]?.();
+    else KEY_ACTIONS[key.name]?.();
 });

@@ -80,8 +80,9 @@ const logger = morgan((tokens, req, res) => {
     const statusColor = status >= 500 ? 31 : status >= 400 ? 33 : status >= 300 ? 36 : 32;
     const proto = colorize(req.httpVersion ? `HTTP/${req.httpVersion}` : 'FTP     ', 33);
     const method = colorize(req.method.padEnd(10), METHOD_COLORS[req.method] || 0);
+    const decodedUrl = ((u) => { try { return u ? decodeURIComponent(u) : '-'; } catch { return u; } })(tokens.url(req, res));
 
-    return `${ip} - ${user} [${tokens.date(req, res, 'iso')}] ${colorize(status, statusColor)} ${proto} ${method} "${tokens.url(req, res)}"`;
+    return `${ip} - ${user} [${tokens.date(req, res, 'iso')}] ${colorize(status, statusColor)} ${proto} ${method} "${decodedUrl}"`;
 }, {
     stream: { write: (msg) => process.stdout.write(msg.replace(/\\u001b/gi, '\x1b')) }
 });
@@ -297,7 +298,7 @@ const KEY_ACTIONS = {
     r: () => restartServers('手動重新啟動中...'),
     n: () => { state.pfpIndex++; restartServers('切換物理資料夾路徑，重新啟動中...'); },
     tab: () => exec('config.js'),
-    p: () => { execSync(`echo ${state.randPassword} | clip`); console.log(`[Info] 已複製臨時密碼: ${state.randPassword}`); },
+    p: () => { execSync(`echo ${state.randPassword}| clip`); console.log(`[Info] 已複製臨時密碼: ${state.randPassword}`); },
     o: () => execSync(`start explorer "${state.physicalFolder}"`),
     v: () => {
         const tmpPath = checkClipboardPath();

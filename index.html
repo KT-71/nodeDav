@@ -121,17 +121,63 @@
 
         document.addEventListener('DOMContentLoaded', () => {
             const header = document.querySelector('#files .header');
-            if (!header) return;
+            if (header) {
 
-            // 取得當前資料夾名稱作為提示與檔名參考
-            const pathParts = decodeURIComponent(window.location.pathname).replace(/\/+$/, '').split('/');
-            const folderName = pathParts[pathParts.length - 1] || 'root';
+                // 取得當前資料夾名稱作為提示與檔名參考
+                const pathParts = decodeURIComponent(window.location.pathname).replace(/\/+$/, '').split('/');
+                const folderName = pathParts[pathParts.length - 1] || 'root';
 
-            const dotLi = document.createElement('li');
-            dotLi.innerHTML = `<a href="?download=zip" class="icon icon-zip icon-application-zip" title="打包下載 ${folderName}.zip"><span class="name">.</span></a>`;
+                const dotLi = document.createElement('li');
+                dotLi.innerHTML = `<a href="?download=zip" class="icon icon-zip icon-application-zip" title="打包下載 ${folderName}.zip"><span class="name">.</span></a>`;
 
-            // 插入到 #files .header 的下一個元素位置
-            header.insertAdjacentElement('afterend', dotLi);
+                // 插入到 #files .header 的下一個元素位置
+                header.insertAdjacentElement('afterend', dotLi);
+            }
+
+            const ul = document.querySelector('ul.view-details');
+            if (ul) {
+
+                const allItems = Array.from(ul.querySelectorAll(':scope > li'));
+
+                // 過濾出需要參與排序的項目（排除 li.header 與上一層目錄 ..）
+                const sortableItems = allItems.filter(li => {
+                    if (li.classList.contains('header')) return false;
+                    const name = li.querySelector(':scope > a > span.name')?.innerText.trim();
+                    if (name === '.' || name === '..') return false;
+                    return true;
+                });
+
+                // 執行雙條件排序
+                sortableItems.sort((a, b) => {
+                    const aLink = a.querySelector(':scope > a');
+                    const bLink = b.querySelector(':scope > a');
+
+                    // 0. 資料夾 (icon-directory) 優先置頂
+                    const isDirA = aLink?.classList.contains('icon-directory') || false;
+                    const isDirB = bLink?.classList.contains('icon-directory') || false;
+                    if (isDirA !== isDirB) {
+                        return isDirA ? -1 : 1;
+                    }
+
+                    // 1. 依據 li > a 的 class 排序
+                    const classA = aLink ? aLink.className.trim() : '';
+                    const classB = bLink ? bLink.className.trim() : '';
+                    const classCompare = classA.localeCompare(classB);
+                    if (classCompare !== 0) {
+                        return classCompare;
+                    }
+
+                    // 2. 依據 li > a > span.name 的 innerText 排序
+                    const nameA = aLink?.querySelector(':scope > span.name')?.innerText.trim() || '';
+                    const nameB = bLink?.querySelector(':scope > span.name')?.innerText.trim() || '';
+                    return nameA.localeCompare(nameB, undefined, { numeric: true, sensitivity: 'base' });
+                });
+
+                // 將排好序的項目依序放回 ul 尾端（li.header 與 .. 會維持在原位不動）
+                const fragment = document.createDocumentFragment();
+                sortableItems.forEach(item => fragment.appendChild(item));
+                ul.appendChild(fragment);
+            }
         }); 
     </script>
 </head>

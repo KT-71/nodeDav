@@ -185,7 +185,7 @@ const initHttpAndWebdav = () => new Promise((resolve) => {
     const davMiddleware = webdav.extensions.express('/', davServer);
     app.use((req, res, next) => webdavMethods.has(req.method) ? davMiddleware(req, res, next) : next());
 
-    app.use('/', express.static(state.physicalFolder, { acceptRanges: true, index: false }));
+    app.use('/', express.static(state.physicalFolder, { acceptRanges: true, redirect: false, index: false }));
     app.use('/', serveIndex(state.physicalFolder, { icons: true, view: 'details', template: 'index.html' }));
 
     state.http = app.listen(PORTS.webdav, '0.0.0.0', () => {

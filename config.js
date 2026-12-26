@@ -1,9 +1,9 @@
 module.exports = {
     physicalFilePaths: [
         './public',
-        // './webdav',
-        ]),
-        ],
+        // '../nodeDav',
+        // 'C:/Downloads',
+    ],
 
     serverUsers: [
         { username: 'anonymous', password: '@anonymous' },

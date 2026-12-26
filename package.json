@@ -2,8 +2,9 @@
   "name": "nodedav",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
+  "main": "webdav.js",
   "scripts": {
+    "start": "node webdav.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "author": "",

@@ -48,7 +48,7 @@ const loadConfig = () => {
 
         const paths = state.physicalFilePaths || config.physicalFilePaths || ['./public'];
         state.physicalFilePaths = paths;
-        state.pfpIndex %= paths.length
+        state.pfpIndex %= paths.length;
         state.physicalFolder = path.resolve(paths[state.pfpIndex]);
         state.users = [
             ...(config.serverUsers || []),
@@ -295,10 +295,10 @@ function checkClipboardPath() {
         if (!stats.isDirectory()) { return console.log('❌ 失敗：該路徑存在，但它是一個檔案，不是資料夾。'); }
 
         // 驗證成功，儲存到變數中
-        return clipboardText;
         console.log(`✅ 成功！已儲存有效資料夾路徑：${clipboardText}`);
+        return clipboardText;
     } catch (error) {
-        console.error('❌ 檢查路徑時發生錯誤:', error.message);
+        return console.error('❌ 檢查路徑時發生錯誤:', error.message);
     }
 }
 readline.emitKeypressEvents(process.stdin);

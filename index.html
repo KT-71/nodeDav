@@ -93,7 +93,7 @@
             }
 
             // 獲取當前瀏覽器 URL 的路徑
-            const currentPath = window.location.pathname;
+            const currentPath = decodeURIComponent(window.location.pathname);
 
             try {
                 // 將路徑作為 Query 參數帶給後端 API

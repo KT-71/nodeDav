@@ -42,6 +42,17 @@ const resolveSafePath = (subPath = '/') => {
 
 const loadConfig = () => {
     try {
+        if (!fs.existsSync('./config.js')) {
+            const configJson = JSON.stringify({
+                physicalFilePaths: ['./public', 'C:/Downloads'],
+                serverUsers: [{ username: 'anonymous', password: '@anonymous' }]
+            }, null, 4)
+                .replace(/\{\s+(".+)\n\s+(".+)\n\s+\}/g, `{ $1 $2 }`);
+
+            const defaultConfig = `module.exports = ` + configJson;
+            fs.writeFileSync('./config.js', defaultConfig, 'utf8');
+        }
+
         const configPath = require.resolve('./config.js');
         delete require.cache[configPath];
         const config = require('./config.js');
@@ -263,12 +274,14 @@ const restartServers = async (reason = '') => {
 restartServers();
 
 let watchTimer = null;
-fs.watch('./config.js', (event) => {
-    if (event !== 'change') return;
-    clearTimeout(watchTimer);
-    state.physicalFilePaths = null;
-    watchTimer = setTimeout(() => restartServers('偵測到設定變更，重新啟動中...'), 500);
-});
+setTimeout(() => {
+    fs.watch('./config.js', (event) => {
+        if (event !== 'change') return;
+        clearTimeout(watchTimer);
+        state.physicalFilePaths = null;
+        watchTimer = setTimeout(() => restartServers('偵測到設定變更，重新啟動中...'), 500);
+    });
+}, 500);
 
 // 終端機快捷鍵映射
 function getClipboardTextWindows() {

@@ -9,3 +9,5 @@ public/
 *.csv
 *.bat
 Thumbs.db
+
+config.js
